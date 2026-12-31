@@ -525,4 +525,73 @@ public class TestDocumentSearchCriteriaUtil extends BaseTransactionalTest {
         Assert.assertEquals(documentCriteria.getCreateDateMin(),
                 new DateTime(2026, 10, 28, 0, 0, 0).toDate());
     }
+
+    @Test
+    public void testSearchDatesOnDstGapDay() {
+        // Some zones spring forward at midnight, so local midnight does not
+        // exist that day. The search day must start at the first instant
+        // that does exist (01:00 local), and end just before the next
+        // civil day starts -- not 24h after the shifted start.
+        // America/Sao_Paulo 2018-11-04: 00:00 jumps to 01:00 (-02:00),
+        // so the day runs 2018-11-04T03:00:00Z to 2018-11-05T01:59:59Z.
+        DocumentCriteria documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2018-11-04", null, "America/Sao_Paulo");
+        Assert.assertEquals(new DateTime(2018, 11, 4, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2018, 11, 5, 1, 59, 59, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+
+        // America/Havana 2026-03-08: 00:00 jumps to 01:00 (-04:00)
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2026-03-08", null, "America/Havana");
+        Assert.assertEquals(new DateTime(2026, 3, 8, 5, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2026, 3, 9, 3, 59, 59, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+
+        // Africa/Cairo 2026-04-24: 00:00 jumps to 01:00 (+03:00)
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "uat:2026-04-24", null, "Africa/Cairo");
+        Assert.assertEquals(new DateTime(2026, 4, 23, 22, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getUpdateDateMin());
+        Assert.assertEquals(new DateTime(2026, 4, 24, 20, 59, 59, DateTimeZone.UTC).toDate(),
+                documentCriteria.getUpdateDateMax());
+
+        // after:/before: and the HTTP parameters on a gap day too
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "after:2018-11-04 before:2018-11-04", null, "America/Sao_Paulo");
+        Assert.assertEquals(new DateTime(2018, 11, 4, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2018, 11, 4, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+
+        documentCriteria = new DocumentCriteria();
+        DocumentSearchCriteriaUtil.addHttpSearchParams(
+                documentCriteria, null, "2018-11-04", "2018-11-04", null, null, null,
+                null, null, null, null, null, null, null, null, null, "America/Sao_Paulo");
+        Assert.assertEquals(new DateTime(2018, 11, 4, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2018, 11, 4, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+
+        // A month containing a gap day still ends at the next civil month
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2018-11", null, "America/Sao_Paulo");
+        Assert.assertEquals(new DateTime(2018, 11, 1, 3, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2018, 12, 1, 1, 59, 59, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+    }
+
+    @Test
+    public void testSearchDatesOnNormalDayAfterDstGap() {
+        // The day after the Sao Paulo gap is a normal 24h day at -02:00:
+        // 2018-11-05T02:00:00Z to 2018-11-06T01:59:59Z.
+        DocumentCriteria documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2018-11-05", null, "America/Sao_Paulo");
+        Assert.assertEquals(new DateTime(2018, 11, 5, 2, 0, 0, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMin());
+        Assert.assertEquals(new DateTime(2018, 11, 6, 1, 59, 59, DateTimeZone.UTC).toDate(),
+                documentCriteria.getCreateDateMax());
+    }
 }
