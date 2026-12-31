@@ -384,6 +384,7 @@ public class DocumentResource extends BaseResource {
      * @apiParam {String} [search[uafter]] The document must have been updated after or at the value moment, accepted format is <code>yyyy-MM-dd</code>
      * @apiParam {String} [search[ubefore]] The document must have been updated before or at the value moment, accepted format is <code>yyyy-MM-dd</code>
      * @apiParam {String} [search[workflow]] If the value is <code>me</code> the document must have an active route, for other values the criteria is ignored
+     * @apiParam {String} [search[tz]] Time zone id of the client (example: <code>Pacific/Auckland</code>), date criteria are interpreted in this zone instead of the server zone
      *
      * @apiSuccess {Number} total Total number of documents
      * @apiSuccess {Object[]} documents List of documents
@@ -447,7 +448,8 @@ public class DocumentResource extends BaseResource {
             @QueryParam("search[title]") String searchTitle,
             @QueryParam("search[uafter]") String searchUpdatedAfter,
             @QueryParam("search[ubefore]") String searchUpdatedBefore,
-            @QueryParam("search[searchworkflow]") String searchWorkflow
+            @QueryParam("search[searchworkflow]") String searchWorkflow,
+            @QueryParam("search[tz]") String searchTimezone
     ) {
         if (!authenticate()) {
             throw new ForbiddenClientException();
@@ -463,7 +465,7 @@ public class DocumentResource extends BaseResource {
 
         List<TagDto> allTagDtoList = tagDao.findByCriteria(new TagCriteria().setTargetIdList(getTargetIdList(null)), null);
 
-        DocumentCriteria documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(search, allTagDtoList);
+        DocumentCriteria documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(search, allTagDtoList, searchTimezone);
         DocumentSearchCriteriaUtil.addHttpSearchParams(
                 documentCriteria,
                 searchBy,
@@ -480,7 +482,8 @@ public class DocumentResource extends BaseResource {
                 searchUpdatedAfter,
                 searchUpdatedBefore,
                 searchWorkflow,
-                allTagDtoList);
+                allTagDtoList,
+                searchTimezone);
 
         documentCriteria.setTargetIdList(getTargetIdList(null));
         try {

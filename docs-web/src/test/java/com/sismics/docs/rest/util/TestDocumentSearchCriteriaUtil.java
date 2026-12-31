@@ -10,6 +10,7 @@ import com.sismics.docs.rest.BaseTransactionalTest;
 import com.sismics.util.mime.MimeType;
 import org.apache.poi.ss.formula.functions.T;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeZone;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -489,4 +490,39 @@ public class TestDocumentSearchCriteriaUtil extends BaseTransactionalTest {
         Assert.assertTrue(documentCriteria.getActiveRoute());
     }
 
+    @Test
+    public void testSearchDatesInClientTimezone() {
+        // East of UTC: a document dated 2026-10-28 in Auckland is stored as
+        // 2026-10-27T11:00:00Z, so at:2026-10-28 must start at that instant
+        DocumentCriteria documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2026-10-28", null, "Pacific/Auckland");
+        Assert.assertEquals(documentCriteria.getCreateDateMin(),
+                new DateTime(2026, 10, 28, 0, 0, 0, DateTimeZone.forID("Pacific/Auckland")).toDate());
+        Assert.assertEquals(documentCriteria.getCreateDateMax(),
+                new DateTime(2026, 10, 29, 0, 0, 0, DateTimeZone.forID("Pacific/Auckland")).minusSeconds(1).toDate());
+
+        // West of UTC, the mirror case for after:/before: on the same day
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "after:2026-10-28 before:2026-10-28", null, "America/New_York");
+        Assert.assertEquals(documentCriteria.getCreateDateMin(),
+                new DateTime(2026, 10, 28, 0, 0, 0, DateTimeZone.forID("America/New_York")).toDate());
+        Assert.assertEquals(documentCriteria.getCreateDateMax(),
+                new DateTime(2026, 10, 28, 0, 0, 0, DateTimeZone.forID("America/New_York")).toDate());
+
+        // HTTP params follow the same rule
+        documentCriteria = new DocumentCriteria();
+        DocumentSearchCriteriaUtil.addHttpSearchParams(
+                documentCriteria, null, "2026-10-28", "2026-10-28", null, null, null,
+                null, null, null, null, null, null, null, null, null, "Pacific/Auckland");
+        Assert.assertEquals(documentCriteria.getCreateDateMin(),
+                new DateTime(2026, 10, 28, 0, 0, 0, DateTimeZone.forID("Pacific/Auckland")).toDate());
+        Assert.assertEquals(documentCriteria.getCreateDateMax(),
+                new DateTime(2026, 10, 28, 0, 0, 0, DateTimeZone.forID("Pacific/Auckland")).toDate());
+
+        // An unknown zone falls back to the server zone instead of failing
+        documentCriteria = DocumentSearchCriteriaUtil.parseSearchQuery(
+                "at:2026-10-28", null, "Not/AZone");
+        Assert.assertEquals(documentCriteria.getCreateDateMin(),
+                new DateTime(2026, 10, 28, 0, 0, 0).toDate());
+    }
 }

@@ -34,7 +34,10 @@ angular.module('docs').controller('Document', function ($scope, $rootScope, $tim
           limit: $scope.limit,
           sort_column: $scope.sortColumn,
           asc: $scope.asc,
-          search: $scope.search
+          search: $scope.search,
+          // Creation dates are stored as local midnight, so the server
+          // needs our zone to read search days the same way
+          'search[tz]': Intl.DateTimeFormat().resolvedOptions().timeZone
         })
         .then(function (data) {
           $scope.documents = data.documents;
