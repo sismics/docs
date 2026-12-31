@@ -10,6 +10,7 @@ import com.sismics.docs.core.dao.dto.TagDto;
 import com.sismics.docs.core.model.jpa.User;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
+import org.joda.time.LocalDate;
 import org.joda.time.format.DateTimeFormat;
 import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.DateTimeFormatterBuilder;
@@ -247,7 +248,7 @@ public class DocumentSearchCriteriaUtil {
 
     private static void parseDateCriteria(DocumentCriteria documentCriteria, String value, DateTimeFormatter formatter, boolean isUpdated, boolean isBefore, DateTimeZone zone) {
         try {
-            DateTime date = withZone(formatter, zone).parseDateTime(value);
+            DateTime date = startOfDay(formatter.parseLocalDate(value), zone);
             if (isBefore) {
                 if (isUpdated) {
                     documentCriteria.setUpdateDateMax(date.toDate());
@@ -270,45 +271,39 @@ public class DocumentSearchCriteriaUtil {
 
     private static void parseDateAtCriteria(DocumentCriteria documentCriteria, String value, boolean isUpdated, DateTimeZone zone) {
         try {
+            // Work on civil dates first, then resolve each boundary in the
+            // zone. Adding a day/month/year to a start-of-day instant that
+            // DST pushed to 01:00 would shift the end of the range too.
+            LocalDate date;
+            LocalDate next;
             switch (value.length()) {
-                case 10: {
-                    DateTime date = withZone(DATES_FORMATTER, zone).parseDateTime(value);
-                    if (isUpdated) {
-                        documentCriteria.setUpdateDateMin(date.toDate());
-                        documentCriteria.setUpdateDateMax(date.plusDays(1).minusSeconds(1).toDate());
-                    } else {
-                        documentCriteria.setCreateDateMin(date.toDate());
-                        documentCriteria.setCreateDateMax(date.plusDays(1).minusSeconds(1).toDate());
-                    }
+                case 10:
+                    date = DATES_FORMATTER.parseLocalDate(value);
+                    next = date.plusDays(1);
                     break;
-                }
-                case 7: {
-                    DateTime date = withZone(MONTH_FORMATTER, zone).parseDateTime(value);
-                    if (isUpdated) {
-                        documentCriteria.setUpdateDateMin(date.toDate());
-                        documentCriteria.setUpdateDateMax(date.plusMonths(1).minusSeconds(1).toDate());
-                    } else {
-                        documentCriteria.setCreateDateMin(date.toDate());
-                        documentCriteria.setCreateDateMax(date.plusMonths(1).minusSeconds(1).toDate());
-                    }
+                case 7:
+                    date = MONTH_FORMATTER.parseLocalDate(value);
+                    next = date.plusMonths(1);
                     break;
-                }
-                case 4: {
-                    DateTime date = withZone(YEAR_FORMATTER, zone).parseDateTime(value);
-                    if (isUpdated) {
-                        documentCriteria.setUpdateDateMin(date.toDate());
-                        documentCriteria.setUpdateDateMax(date.plusYears(1).minusSeconds(1).toDate());
-                    } else {
-                        documentCriteria.setCreateDateMin(date.toDate());
-                        documentCriteria.setCreateDateMax(date.plusYears(1).minusSeconds(1).toDate());
-                    }
+                case 4:
+                    date = YEAR_FORMATTER.parseLocalDate(value);
+                    next = date.plusYears(1);
                     break;
-                }
-                default: {
-                    // Invalid format, returns no documents
-                    documentCriteria.setCreateDateMin(new Date(0));
-                    documentCriteria.setCreateDateMax(new Date(0));
-                }
+                default:
+                    date = null;
+                    next = null;
+                    break;
+            }
+            if (date == null) {
+                // Invalid format, returns no documents
+                documentCriteria.setCreateDateMin(new Date(0));
+                documentCriteria.setCreateDateMax(new Date(0));
+            } else if (isUpdated) {
+                documentCriteria.setUpdateDateMin(startOfDay(date, zone).toDate());
+                documentCriteria.setUpdateDateMax(startOfDay(next, zone).minusSeconds(1).toDate());
+            } else {
+                documentCriteria.setCreateDateMin(startOfDay(date, zone).toDate());
+                documentCriteria.setCreateDateMax(startOfDay(next, zone).minusSeconds(1).toDate());
             }
         } catch (IllegalArgumentException e) {
             // Invalid date, returns no documents
@@ -329,8 +324,16 @@ public class DocumentSearchCriteriaUtil {
         }
     }
 
-    private static DateTimeFormatter withZone(DateTimeFormatter formatter, DateTimeZone zone) {
-        return zone == null ? formatter : formatter.withZone(zone);
+    /**
+     * Start of a civil date in a zone. Some zones spring forward at
+     * midnight (eg. America/Sao_Paulo on 2018-11-04), so local midnight
+     * does not exist that day and parsing it as an instant throws
+     * IllegalInstantException. toDateTimeAtStartOfDay instead returns
+     * the first instant of the day (01:00 on such a day), which is what
+     * a date search means. A null zone keeps the server zone.
+     */
+    private static DateTime startOfDay(LocalDate date, DateTimeZone zone) {
+        return zone == null ? date.toDateTimeAtStartOfDay() : date.toDateTimeAtStartOfDay(zone);
     }
 
     private static void parseTagCriteria(DocumentCriteria documentCriteria, String value, List<TagDto> allTagDtoList, boolean exclusion) {
