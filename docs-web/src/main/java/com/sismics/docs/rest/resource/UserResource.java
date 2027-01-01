@@ -595,10 +595,13 @@ public class UserResource extends BaseResource {
                 response.add("is_default_password", Constants.DEFAULT_ADMIN_PASSWORD.equals(adminUser.getPassword()));
             }
         } else {
-            // Update the last connection date
+            // Update the last connection date. Header authentication has no
+            // auth_token cookie, so there may be no token to update (#786).
             String authToken = getAuthToken();
-            AuthenticationTokenDao authenticationTokenDao = new AuthenticationTokenDao();
-            authenticationTokenDao.updateLastConnectionDate(authToken);
+            if (authToken != null) {
+                AuthenticationTokenDao authenticationTokenDao = new AuthenticationTokenDao();
+                authenticationTokenDao.updateLastConnectionDate(authToken);
+            }
 
             // Build the response
             response.add("anonymous", false);
