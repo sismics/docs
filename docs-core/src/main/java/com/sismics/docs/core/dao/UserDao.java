@@ -21,6 +21,7 @@ import com.sismics.util.context.ThreadLocalContext;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Query;
 import java.sql.Timestamp;
 import java.util.*;
@@ -89,6 +90,15 @@ public class UserDao {
         
         // Create audit log
         AuditLogUtil.create(user, AuditLogType.CREATE, userId);
+        
+        // Flush now so a concurrent creation of the same username fails here
+        // on the unique index, instead of at commit time with a 500 error.
+        // The check above and the insert are not atomic on their own.
+        try {
+            em.flush();
+        } catch (PersistenceException e) {
+            throw new Exception("AlreadyExistingUsername", e);
+        }
         
         return user.getId();
     }
@@ -248,9 +258,13 @@ public class UserDao {
         q.setParameter("username", username);
         User userDb = (User) q.getSingleResult();
         
-        // Delete the user
+        // Delete the user. The username is renamed to free it for a future
+        // user while keeping the unique index on USE_USERNAME_C satisfied;
+        // the user ID suffix keeps the renamed username unique.
         Date dateNow = new Date();
         userDb.setDeleteDate(dateNow);
+        String usernameDb = userDb.getUsername();
+        userDb.setUsername(usernameDb.substring(0, Math.min(13, usernameDb.length())) + "#" + userDb.getId());
 
         // Delete linked data
         q = em.createQuery("delete from AuthenticationToken at where at.userId = :userId");
