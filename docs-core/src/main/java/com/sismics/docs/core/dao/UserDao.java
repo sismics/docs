@@ -92,15 +92,40 @@ public class UserDao {
         AuditLogUtil.create(user, AuditLogType.CREATE, userId);
         
         // Flush now so a concurrent creation of the same username fails here
-        // on the unique index, instead of at commit time with a 500 error.
-        // The check above and the insert are not atomic on their own.
+        // on the username unique index, instead of at commit time with a 500
+        // error. The check above and the insert are not atomic on their own.
+        // Only that named index is mapped to AlreadyExistingUsername; any
+        // other persistence failure must surface as itself, not as a
+        // duplicate-username error.
         try {
             em.flush();
         } catch (PersistenceException e) {
-            throw new Exception("AlreadyExistingUsername", e);
+            if (isUsernameIndexViolation(e)) {
+                throw new Exception("AlreadyExistingUsername", e);
+            }
+            throw e;
         }
         
         return user.getId();
+    }
+
+    /**
+     * Checks whether a persistence failure is the username unique index
+     * (IDX_USE_USERNAME_C) rejecting a duplicate, as opposed to any other
+     * database error. Both H2 and PostgreSQL name the index/constraint in
+     * the violation message, PostgreSQL in lower case.
+     *
+     * @param e Persistence failure from flushing a new user
+     * @return True only for the username index violation
+     */
+    private boolean isUsernameIndexViolation(PersistenceException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && message.toUpperCase(Locale.ROOT).contains("IDX_USE_USERNAME_C")) {
+                return true;
+            }
+        }
+        return false;
     }
     
     /**
@@ -258,13 +283,9 @@ public class UserDao {
         q.setParameter("username", username);
         User userDb = (User) q.getSingleResult();
         
-        // Delete the user. The username is renamed to free it for a future
-        // user while keeping the unique index on USE_USERNAME_C satisfied;
-        // the user ID suffix keeps the renamed username unique.
+        // Delete the user
         Date dateNow = new Date();
         userDb.setDeleteDate(dateNow);
-        String usernameDb = userDb.getUsername();
-        userDb.setUsername(usernameDb.substring(0, Math.min(13, usernameDb.length())) + "#" + userDb.getId());
 
         // Delete linked data
         q = em.createQuery("delete from AuthenticationToken at where at.userId = :userId");
