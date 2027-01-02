@@ -328,6 +328,17 @@ public class TestUserResource extends BaseJerseyTest {
         Assert.assertEquals(Status.BAD_REQUEST, Status.fromStatusCode(response.getStatus()));
         json = response.readEntity(JsonObject.class);
         Assert.assertEquals("UserNotFound", json.getString("type"));
+        
+        // The deleted username can be reused for a new user
+        clientUtil.createUser("admin_user1");
+        String adminUser1Token = clientUtil.login("admin_user1");
+        Assert.assertNotNull(adminUser1Token);
+        
+        // Clean up the recreated user
+        json = target().path("/user/admin_user1").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, adminToken)
+                .delete(JsonObject.class);
+        Assert.assertEquals("ok", json.getString("status"));
     }
     
     @Test

@@ -21,6 +21,7 @@ import com.sismics.util.context.ThreadLocalContext;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
+import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Query;
 import java.sql.Timestamp;
 import java.util.*;
@@ -90,7 +91,41 @@ public class UserDao {
         // Create audit log
         AuditLogUtil.create(user, AuditLogType.CREATE, userId);
         
+        // Flush now so a concurrent creation of the same username fails here
+        // on the username unique index, instead of at commit time with a 500
+        // error. The check above and the insert are not atomic on their own.
+        // Only that named index is mapped to AlreadyExistingUsername; any
+        // other persistence failure must surface as itself, not as a
+        // duplicate-username error.
+        try {
+            em.flush();
+        } catch (PersistenceException e) {
+            if (isUsernameIndexViolation(e)) {
+                throw new Exception("AlreadyExistingUsername", e);
+            }
+            throw e;
+        }
+        
         return user.getId();
+    }
+
+    /**
+     * Checks whether a persistence failure is the username unique index
+     * (IDX_USE_USERNAME_C) rejecting a duplicate, as opposed to any other
+     * database error. Both H2 and PostgreSQL name the index/constraint in
+     * the violation message, PostgreSQL in lower case.
+     *
+     * @param e Persistence failure from flushing a new user
+     * @return True only for the username index violation
+     */
+    private boolean isUsernameIndexViolation(PersistenceException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && message.toUpperCase(Locale.ROOT).contains("IDX_USE_USERNAME_C")) {
+                return true;
+            }
+        }
+        return false;
     }
     
     /**
