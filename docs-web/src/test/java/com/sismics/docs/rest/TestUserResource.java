@@ -1,5 +1,6 @@
 package com.sismics.docs.rest;
 
+import com.sismics.util.filter.HeaderBasedSecurityFilter;
 import com.sismics.util.filter.TokenBasedSecurityFilter;
 import com.sismics.util.totp.GoogleAuthenticator;
 import org.junit.Assert;
@@ -500,5 +501,107 @@ public class TestUserResource extends BaseJerseyTest {
                 .cookie(TokenBasedSecurityFilter.COOKIE_NAME, adminToken)
                 .delete();
         Assert.assertEquals(Response.Status.OK, Response.Status.fromStatusCode(response.getStatus()));
+    }
+
+    /**
+     * Test listing and deleting sessions with header authentication, which
+     * has no auth_token cookie (#786), and with a cookie, which must keep
+     * the current session.
+     */
+    @Test
+    public void testSessionHeaderAuthentication() {
+        // Create two users, each with sessions of their own
+        clientUtil.createUser("session_owner");
+        clientUtil.createUser("session_other");
+        String ownerToken = clientUtil.login("session_owner");
+        String ownerToken2 = clientUtil.login("session_owner");
+        String otherToken = clientUtil.login("session_other");
+
+        // Header authentication has no cookie: user information must still
+        // work, and only the owner's two sessions are listed, none of them
+        // marked as the current one
+        JsonObject json = target().path("/user").request()
+                .header(HeaderBasedSecurityFilter.AUTHENTICATED_USER_HEADER, "session_owner")
+                .get(JsonObject.class);
+        Assert.assertFalse(json.getBoolean("anonymous"));
+        Assert.assertEquals("session_owner", json.getString("username"));
+
+        Response response = target().path("/user/session").request()
+                .header(HeaderBasedSecurityFilter.AUTHENTICATED_USER_HEADER, "session_owner")
+                .get();
+        Assert.assertEquals(Status.OK, Status.fromStatusCode(response.getStatus()));
+        json = response.readEntity(JsonObject.class);
+        JsonArray sessions = json.getJsonArray("sessions");
+        Assert.assertEquals(2, sessions.size());
+        for (int i = 0; i < sessions.size(); i++) {
+            Assert.assertFalse(sessions.getJsonObject(i).getBoolean("current"));
+        }
+
+        // Deleting sessions with a cookie keeps the current session, removes
+        // the owner's other session and leaves the other user alone
+        response = target().path("/user/session").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, ownerToken)
+                .delete();
+        Assert.assertEquals(Status.OK, Status.fromStatusCode(response.getStatus()));
+
+        json = target().path("/user/session").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, ownerToken)
+                .get(JsonObject.class);
+        sessions = json.getJsonArray("sessions");
+        Assert.assertEquals(1, sessions.size());
+        Assert.assertTrue(sessions.getJsonObject(0).getBoolean("current"));
+
+        json = target().path("/user").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, ownerToken2)
+                .get(JsonObject.class);
+        Assert.assertTrue(json.getBoolean("anonymous"));
+
+        json = target().path("/user").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, otherToken)
+                .get(JsonObject.class);
+        Assert.assertEquals("session_other", json.getString("username"));
+
+        // Log the owner in again, then delete the sessions with header
+        // authentication and no cookie: there is no current session to
+        // keep, so both of the owner's sessions are deleted and the other
+        // user's session is left alone
+        String ownerToken3 = clientUtil.login("session_owner");
+        response = target().path("/user/session").request()
+                .header(HeaderBasedSecurityFilter.AUTHENTICATED_USER_HEADER, "session_owner")
+                .delete();
+        Assert.assertEquals(Status.OK, Status.fromStatusCode(response.getStatus()));
+        json = response.readEntity(JsonObject.class);
+        Assert.assertEquals("ok", json.getString("status"));
+
+        json = target().path("/user/session").request()
+                .header(HeaderBasedSecurityFilter.AUTHENTICATED_USER_HEADER, "session_owner")
+                .get(JsonObject.class);
+        Assert.assertEquals(0, json.getJsonArray("sessions").size());
+
+        json = target().path("/user").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, ownerToken)
+                .get(JsonObject.class);
+        Assert.assertTrue(json.getBoolean("anonymous"));
+
+        json = target().path("/user").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, ownerToken3)
+                .get(JsonObject.class);
+        Assert.assertTrue(json.getBoolean("anonymous"));
+
+        json = target().path("/user/session").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, otherToken)
+                .get(JsonObject.class);
+        sessions = json.getJsonArray("sessions");
+        Assert.assertEquals(1, sessions.size());
+        Assert.assertTrue(sessions.getJsonObject(0).getBoolean("current"));
+
+        // Delete the users
+        String adminToken = adminToken();
+        target().path("/user/session_owner").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, adminToken)
+                .delete();
+        target().path("/user/session_other").request()
+                .cookie(TokenBasedSecurityFilter.COOKIE_NAME, adminToken)
+                .delete();
     }
 }

@@ -85,6 +85,12 @@ public class AuthenticationTokenDao {
      * @throws Exception
      */
     public void updateLastConnectionDate(String id) {
+        // Header authentication has no auth_token cookie, so there is no token to update.
+        // Passing the null id to the native query below fails on PostgreSQL, see #786.
+        if (id == null) {
+            return;
+        }
+
         StringBuilder sb = new StringBuilder("update T_AUTHENTICATION_TOKEN ato ");
         sb.append(" set AUT_LASTCONNECTIONDATE_D = :currentDate ");
         sb.append(" where ato.AUT_ID_C = :id");
@@ -117,9 +123,17 @@ public class AuthenticationTokenDao {
      */
     public void deleteByUserId(String userId, String id) {
         EntityManager em = ThreadLocalContext.get().getEntityManager();
-        Query q = em.createQuery("delete AuthenticationToken a where a.userId = :userId and a.id != :id");
+        Query q;
+        if (id == null) {
+            // Header authentication has no current token to keep, so delete every
+            // session. Comparing a.id != null would match nothing and silently
+            // keep all sessions alive.
+            q = em.createQuery("delete AuthenticationToken a where a.userId = :userId");
+        } else {
+            q = em.createQuery("delete AuthenticationToken a where a.userId = :userId and a.id != :id");
+            q.setParameter("id", id);
+        }
         q.setParameter("userId", userId);
-        q.setParameter("id", id);
         q.executeUpdate();
     }
 }
